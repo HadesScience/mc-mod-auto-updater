@@ -1,0 +1,33 @@
+# Mod Update Risk Rubric & Troubleshooting Reference
+
+## 1. Risk Classification Rubric
+
+| Tier | Criteria | Default Action |
+| :--- | :--- | :--- |
+| **Safe** | Same `major.minor` patch bump (`x.y.z` -> `x.y.z+1`), `release` channel, bugfix/perf changelog, no upper-bound reverse dependencies, no shader/renderer/core-API overhaul | Batch-apply first |
+| **Medium Risk** | Minor version bump (`x.y` -> `x.y+1`), recipe/tag changes, core library with multiple addons (e.g. Moonlight Lib, Ars Nouveau, Distant Horizons) | Group with sibling addons and test in hidden desktop |
+| **High Risk** | Major version bump (`1.x` -> `2.x`), codebase rewrite, `beta`/`alpha`/`SNAPSHOT` channel, renderer/Sodium/Iris stack | Test in small isolated batches; roll back immediately on any incompatibility |
+
+## 2. Batching & Bisection Strategy
+
+- **Group tightly coupled mods together**:
+  - Library + dependents (e.g. `Balm` + `Waystones`, `Petrolpark` + `Petrol's Parts` + `JEI`).
+  - Ecosystem bundles (e.g. `Ars Nouveau` + `Ars Elemental` + `Sauce`).
+  - Rendering stack (e.g. `Sodium` + `Sodium Extra` + `Reese's Sodium Options` + `Iris`).
+- **Bisect on failure**: If a 6-mod batch fails without naming a single culprit in the stack trace, roll back 3 mods and re-test. Most failures are isolated in at most 2–3 launches.
+
+## 3. Common Failure Patterns Caught by Hidden-Desktop Testing
+
+| Log / Crash Pattern | Typical Cause | Resolution |
+| :--- | :--- | :--- |
+| `Unsupported installed optional dependencies` / `Missing or unsupported mandatory dependencies` | Updated mod raised minimum version of a dependency (e.g., `jei`) | Update the dependency (and any new transitive lib like `mezz_config`), or roll back the mod |
+| `Incompatibilities between mods: Mod 'X' is incompatible with 'Y'` | Hard incompatibility, often against a **Jar-in-Jar** embedded mod (e.g., `sable` bundling `veil`, `superbwarfare` bundling `simplebedrockmodel`) | Roll back `X` and any addons pinned to `X` |
+| `IllegalStateException: Cannot get config value before config is loaded` | Client event handler (e.g., `PlaySoundEvent` during title-screen music) reads a server/unloaded config before joining a world | Roll back the offending mod named in the stack trace |
+| `Duplicate client extensions registration` | Either a real duplicate mod jar, or a parallel-loading race in a Registrate mixin (e.g., `Azimuth` `RegistrateOTERFix`) | Verify zero duplicate mod IDs; retry once to distinguish race vs deterministic bug |
+| Duplicate jar after launch (e.g., `DistantHorizons-3.4.0-1.21.1.jar`) | Mod built-in auto-updater downloaded a second copy under a different filename | Remove the duplicate jar and re-run duplicate check + final launch test |
+
+## 4. Windows Hidden Desktop Notes
+
+- `launch_hidden_test.py` uses Win32 `CreateDesktopW` to create a temporary invisible desktop (`MCAutoTest_<pid>`) and starts `java.exe` with `STARTUPINFO.lpDesktop` pointing to it.
+- Full hardware OpenGL / WGL acceleration works on a hidden Windows desktop (unlike `SW_MINIMIZE`, which collapses framebuffer dimensions to `0x0`), allowing Sodium, Iris, Veil, and Distant Horizons to initialize shaders normally while keeping the user's screen completely undisturbed.
+- If the script is already running inside an isolated/sandboxed Windows desktop (where `CreateDesktopW` may return `ERROR_ACCESS_DENIED`), it automatically falls back to launching directly in the current isolated desktop.

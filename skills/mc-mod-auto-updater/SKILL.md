@@ -1,0 +1,127 @@
+---
+name: mc-mod-auto-updater
+description: >-
+  Launcher-agnostic Minecraft mod update, dependency/conflict analysis, and
+  automated Windows hidden-desktop launch testing workflow. Use when the user
+  asks to update Minecraft mods (NeoForge/Forge/Fabric), check Modrinth or
+  CurseForge updates, test mod updates silently in the background on a Windows
+  hidden desktop without opening a launcher, automatically parse crash logs, or
+  bisect and roll back incompatible mod updates until all compatible mods are up
+  to date.
+---
+
+# Minecraft Mod Auto-Updater (Hidden-Desktop Verified)
+
+Update Minecraft mods directly on disk—without controlling any launcher—and verify every batch by launching Minecraft inside an isolated **Windows hidden desktop** (`CreateDesktopW`), monitoring `logs/latest.log` and `crash-reports/`, and automatically isolating and rolling back any breaking update.
+
+## Core Principles
+
+1. **No Launcher Automation**: Locate the Minecraft instance directory (`mods/`, `logs/`, `crash-reports/`), version JSON, libraries, assets, natives, and Java runtime directly on disk.
+2. **Confirm Instance First**: Run [discover_instances.py](./scripts/discover_instances.py). If more than one instance is found, present the list to the user and ask which instance to update before touching any files.
+3. **Never Lose Original Jars**: Every replaced `.jar` is moved to a backup directory via [swap_mods.py](./scripts/swap_mods.py) before the new `.jar` is placed. Never delete original jars without a backup.
+4. **Hidden-Desktop & Muted Launch Testing**: Always run tests via [launch_hidden_test.py](./scripts/launch_hidden_test.py). It launches Minecraft on an independent Windows hidden desktop (`CreateDesktopW`, or the current isolated desktop if already sandboxed) so no game window ever appears on screen or steals mouse/keyboard focus, and sets `ALSOFT_DRIVERS=null` by default so OpenAL Soft initializes silently (still catching `PlaySoundEvent` / `MusicManager` crashes without outputting any audio to speakers or editing `options.txt`).
+5. **Verify Baseline First**: Before updating risky mods, confirm the current instance reaches the main menu cleanly (or note any pre-existing errors).
+
+## Workflow
+
+### Step 1: Discover Instance & Environment
+
+Run the discovery script from the workspace or a user-specified directory:
+
+```bash
+python scripts/discover_instances.py --search "<path_or_cwd>"
+```
+
+- If multiple instances are discovered, **stop and ask the user** which instance to target.
+- Verify the resolved paths: `game_dir`, `mods_dir`, `logs_dir`, `crash_dir`, `version_json`, `libraries_dir`, `assets_dir`, `natives_dir`, `java_exe`, `mc_version`, and `loader`.
+
+### Step 2: Scan Updates & Analyze Dependencies
+
+Run the Modrinth bulk hash scanner + local metadata analyzer:
+
+```bash
+python scripts/scan_updates.py \
+  --mods-dir "<mods_dir>" \
+  --mc-version "<mc_version>" \
+  --loader "<loader>" \
+  --channel release \
+  --out "<work_dir>/scan_report.json"
+```
+
+- Use `--channel all` when the user wants beta/alpha updates tested too (e.g., "update every mod that works to the latest").
+- If CurseForge-only mods need checking, supplement with web/API lookups for those unresolved jars and add them to the candidate manifest.
+- Review `scan_report.json`:
+  - **Duplicate mod IDs**: Resolve before testing.
+  - **Dependency bounds**: Check `reverse_deps` (whether other installed mods cap a library's upper version) and `jarjar_providers` (embedded libraries like `veil` or `simplebedrockmodel` that can conflict with renderer updates such as Sodium).
+  - **Risk tiers**: Separate `safe` (patch/bugfix releases, unbounded reverse deps) from `risky` (major/minor jumps, rewrites, beta/alpha, rendering/shader/core-lib updates). See [references/workflow-details.md](./references/workflow-details.md) for the full risk rubric.
+
+If the user only wants **safe updates**, apply only `safe` candidates and report `risky` candidates in chat. If the user wants **all working updates tested in the background**, proceed through Steps 3–5.
+
+### Step 3: Stage & Apply in Cohesive Batches
+
+Group updates into cohesive batches (typically 3–7 mods per batch; keep tightly coupled ecosystems together, e.g., Ars Nouveau + Ars Elemental + Sauce, or Sodium + Sodium Extra + Reese's Sodium Options, or Petrol's Parts + Petrolpark + JEI):
+
+```bash
+# Stage downloads and verify file sizes / SHA-1
+python scripts/swap_mods.py stage --manifest "<work_dir>/candidates.json" --stage-dir "<work_dir>/stage"
+
+# Apply one batch (backs up old jars automatically)
+python scripts/swap_mods.py apply \
+  --manifest "<work_dir>/candidates.json" \
+  --mods-dir "<mods_dir>" \
+  --stage-dir "<work_dir>/stage" \
+  --backup-dir "<work_dir>/backups" \
+  --keys mod_a mod_b mod_c
+```
+
+### Step 4: Launch & Verify on Windows Hidden Desktop
+
+Run the standalone hidden-desktop test harness:
+
+```bash
+python scripts/launch_hidden_test.py \
+  --game-dir "<game_dir>" \
+  --version-json "<version_json>" \
+  --libraries-dir "<libraries_dir>" \
+  --assets-dir "<assets_dir>" \
+  --natives-dir "<natives_dir>" \
+  --java "<java_exe>" \
+  --max-mem-mb 8192 \
+  --timeout 260 \
+  --settle 12
+```
+
+- **Success criteria**:
+  - `RESULT=SUCCESS`: Game finishes loading resources/shaders, reaches the title screen, survives the settle window (catching title-screen music/tick crashes such as premature config reads), and exits cleanly when terminated.
+  - No new crash report in `crash-reports/`.
+- **Failure handling**:
+  Run [parse_crash.py](./scripts/parse_crash.py) immediately on the crash report and `logs/latest.log`:
+
+```bash
+python scripts/parse_crash.py --game-dir "<game_dir>"
+```
+
+  1. **Missing/outdated dependency** (e.g., `petrolpark` requires newer `jei` + `mezz_config`): Check if the dependency has a compatible update, add it to the batch, and re-test.
+  2. **Hard incompatibility** (e.g., `sodium` incompatible with bundled `veil` or `simplebedrockmodel`): Roll back that mod (and any addons strictly pinned to it) and record the exact reason.
+  3. **Mod bug or Mixin crash** (e.g., `Cannot get config value before config is loaded` in a specific mod): Roll back the offending mod immediately.
+  4. **Intermittent parallel-loading race** (e.g., duplicate Registrate registration from a non-thread-safe mixin): Confirm by re-running once before blaming the batch.
+  5. **Unclear culprit in a multi-mod batch**: Binary-search (roll back half the batch and re-test) until the exact culprit is isolated.
+
+Rollback command:
+
+```bash
+python scripts/swap_mods.py rollback \
+  --manifest "<work_dir>/candidates.json" \
+  --mods-dir "<mods_dir>" \
+  --backup-dir "<work_dir>/backups" \
+  --keys bad_mod_key
+```
+
+### Step 5: Final Clean Verification & Report
+
+1. Re-run `scan_updates.py --check-dups-only` to verify **zero duplicate mod IDs** (watch out for mods with self-updaters like Distant Horizons leaving a second jar behind).
+2. Run one final `launch_hidden_test.py` pass after all rollbacks/cleanups to confirm the exact final `mods/` folder starts cleanly.
+3. Present a structured summary to the user:
+   - Updated & verified mods (old version → new version, plus any newly added required dependencies)
+   - Rolled-back / skipped mods with exact root-cause diagnostics from logs
+   - Backup folder location for easy manual recovery
