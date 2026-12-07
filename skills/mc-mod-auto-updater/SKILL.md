@@ -49,10 +49,16 @@ python scripts/scan_updates.py \
   --candidates-out "<work_dir>/candidates.json"
 ```
 
-- **Modrinth**: Automatically scanned in bulk via SHA-1 hashes (no key needed).
-- **CurseForge**: Automatically detects local environment variable `CURSEFORGE_API_KEY` (or `--cf-api-key`) without ever printing or storing the key.
-  - When `curseforge_api_configured: true`, unresolved jars are matched in bulk via CurseForge's MurmurHash2 fingerprint API (`POST /v1/fingerprints/432`) and merged directly into `scan_report.json` and `candidates.json`.
-  - When `curseforge_api_configured: false`, the report populates `unresolved_mods` with each jar's `mod_id`, `display_name`, `current_version`, `display_url`, and `curseforge_fingerprint` so the agent can check CurseForge pages or inform the user they can optionally set `CURSEFORGE_API_KEY` locally for automated CurseForge scanning.
+- **Three-Tier Scanning Modes**:
+  1. **API Bulk Scan (Default & Fastest)**:
+     - **Modrinth**: Automatically scanned in bulk via SHA-1 hashes (no key needed).
+     - **CurseForge**: Automatically detects local environment variable `CURSEFORGE_API_KEY` (or `--cf-api-key`) without ever printing or storing the key. When `curseforge_api_configured: true`, unresolved jars are matched in bulk via CurseForge's MurmurHash2 fingerprint API (`POST /v1/fingerprints/432`) and merged directly into `scan_report.json` and `candidates.json`.
+  2. **Web Search Fallback (No CurseForge Key)**:
+     - When `curseforge_api_configured: false`, `scan_report.json` populates `unresolved_mods` with each jar's `mod_id`, `display_name`, `current_version`, `display_url`, and `curseforge_fingerprint`. Use web search with `<display_name> curseforge <mc_version> <loader>` to check for newer releases.
+  3. **Built-in Browser Lookup (JS-Rendered / CurseForge Files Tab)**:
+     - When web search is incomplete or a CurseForge / GitHub Releases page requires dynamic filtering (e.g. filtering CurseForge's **Files** tab by Minecraft version & loader to read exact filenames, changelogs, and `fileId`), invoke the agent's **built-in browser** (or browser subagent) to visit `display_url` or search CurseForge directly.
+     - Extract the target `fileId` and `fileName` to construct the CDN entry (`https://edge.forgecdn.net/files/<fileId // 1000>/<fileId % 1000>/<fileName>`) and append it to `candidates.json` for `swap_mods.py`.
+     - If a site presents a human-verification / anti-bot challenge in the browser, pause and ask the user to complete it (or recommend configuring `CURSEFORGE_API_KEY`); never attempt to bypass CAPTCHAs or anti-bot checks.
 - Use `--channel all` when the user wants beta/alpha updates tested too (e.g., "update every mod that works to the latest").
 - Review `scan_report.json`:
   - **Duplicate mod IDs**: Resolve before testing.

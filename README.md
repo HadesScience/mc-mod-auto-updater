@@ -5,9 +5,10 @@ A launcher-agnostic AI Agent Skill for **updating Minecraft mods and automatical
 ## Highlights
 
 - **Launcher-Agnostic Auto-Discovery** ([discover_instances.py](./skills/mc-mod-auto-updater/scripts/discover_instances.py)): Scans standard `.minecraft`, Axolotl, Prism/MultiMC, Modrinth App, PCL2, or custom profile folders to locate `mods/`, `logs/`, `crash-reports/`, version JSON, libraries, assets, natives, and Java runtimes. Prompts the user when multiple instances exist.
-- **Dual-Source Update & Dependency Analysis** ([scan_updates.py](./skills/mc-mod-auto-updater/scripts/scan_updates.py)):
-  - **Modrinth**: Bulk SHA-1 hash update lookup (zero configuration).
-  - **CurseForge**: Automatically checks for local `CURSEFORGE_API_KEY` (never printed or committed). When configured, computes CurseForge MurmurHash2 fingerprints and batch-queries the CurseForge API; when unconfigured, extracts `mod_id`, `display_name`, `current_version`, `display_url`, and fingerprints for unresolved jars to assist manual/agent lookup.
+- **Multi-Mode Update & Dependency Analysis** ([scan_updates.py](./skills/mc-mod-auto-updater/scripts/scan_updates.py)):
+  - **Mode 1 — Direct API**: Modrinth bulk SHA-1 lookup (zero config) + CurseForge MurmurHash2 fingerprint batch lookup (auto-enabled when local `CURSEFORGE_API_KEY` is set; never printed or committed).
+  - **Mode 2 — Web Search Fallback**: When `CURSEFORGE_API_KEY` is unset, extracts `mod_id`, `display_name`, `current_version`, `display_url`, and fingerprints for unresolved jars so the agent can search for updates quickly.
+  - **Mode 3 — Built-in Browser Lookup**: Supports invoking the agent's built-in browser to inspect JS-rendered CurseForge Files tabs / GitHub Releases pages, filter by MC version & loader, and extract exact `fileId` / CDN URLs into `candidates.json`.
   - Parses `neoforge.mods.toml` / `mods.toml` / `fabric.mod.json` and Jar-in-Jar bundles to detect duplicate mod IDs, reverse dependency upper bounds, and triage `safe` vs `risky` updates.
 - **Atomic Apply & Rollback** ([swap_mods.py](./skills/mc-mod-auto-updater/scripts/swap_mods.py)): Verifies download sizes and SHA-1 hashes before staging; automatically backs up replaced `.jar` files for instant one-command rollback.
 - **Silent Windows Hidden-Desktop Test Runner** ([launch_hidden_test.py](./skills/mc-mod-auto-updater/scripts/launch_hidden_test.py)):
