@@ -5,7 +5,10 @@ A launcher-agnostic AI Agent Skill for **updating Minecraft mods and automatical
 ## Highlights
 
 - **Launcher-Agnostic Auto-Discovery** ([discover_instances.py](./skills/mc-mod-auto-updater/scripts/discover_instances.py)): Scans standard `.minecraft`, Axolotl, Prism/MultiMC, Modrinth App, PCL2, or custom profile folders to locate `mods/`, `logs/`, `crash-reports/`, version JSON, libraries, assets, natives, and Java runtimes. Prompts the user when multiple instances exist.
-- **Bulk Update & Dependency Analysis** ([scan_updates.py](./skills/mc-mod-auto-updater/scripts/scan_updates.py)): Uses Modrinth's bulk SHA-1 update API, checks `neoforge.mods.toml` / `mods.toml` / `fabric.mod.json`, detects duplicate mod IDs, reverse dependency upper bounds, and embedded Jar-in-Jar libraries, and triages updates into `safe` vs `risky`.
+- **Dual-Source Update & Dependency Analysis** ([scan_updates.py](./skills/mc-mod-auto-updater/scripts/scan_updates.py)):
+  - **Modrinth**: Bulk SHA-1 hash update lookup (zero configuration).
+  - **CurseForge**: Automatically checks for local `CURSEFORGE_API_KEY` (never printed or committed). When configured, computes CurseForge MurmurHash2 fingerprints and batch-queries the CurseForge API; when unconfigured, extracts `mod_id`, `display_name`, `current_version`, `display_url`, and fingerprints for unresolved jars to assist manual/agent lookup.
+  - Parses `neoforge.mods.toml` / `mods.toml` / `fabric.mod.json` and Jar-in-Jar bundles to detect duplicate mod IDs, reverse dependency upper bounds, and triage `safe` vs `risky` updates.
 - **Atomic Apply & Rollback** ([swap_mods.py](./skills/mc-mod-auto-updater/scripts/swap_mods.py)): Verifies download sizes and SHA-1 hashes before staging; automatically backs up replaced `.jar` files for instant one-command rollback.
 - **Silent Windows Hidden-Desktop Test Runner** ([launch_hidden_test.py](./skills/mc-mod-auto-updater/scripts/launch_hidden_test.py)):
   - Spawns `java.exe` directly on a temporary invisible Windows desktop via Win32 `CreateDesktopW` (`STARTUPINFO.lpDesktop`) with `SW_HIDE`, so no window appears on screen and mouse/keyboard focus is never stolen—while retaining full hardware OpenGL acceleration for Sodium/Iris/Veil/Distant Horizons.
@@ -23,6 +26,20 @@ npx skills add HadesScience/mc-mod-auto-updater
 ### Manual Installation (Antigravity Global Skill)
 
 Copy `skills/mc-mod-auto-updater` into `~/.gemini/config/skills/mc-mod-auto-updater` (or `.agents/skills/mc-mod-auto-updater` inside a workspace).
+
+## Optional: CurseForge API Key Setup
+
+Modrinth scanning works out of the box with zero configuration. To enable automated batch scanning for CurseForge-only mods via MurmurHash2 fingerprints, set a local `CURSEFORGE_API_KEY` environment variable (obtainable for free from the [CurseForge Developer Console](https://console.curseforge.com/)):
+
+```powershell
+# Windows PowerShell (use single quotes so '$' characters inside the key are not expanded)
+[Environment]::SetEnvironmentVariable('CURSEFORGE_API_KEY', 'YOUR_API_KEY_HERE', 'User')
+
+# Verify without printing the key
+[bool]$env:CURSEFORGE_API_KEY
+```
+
+The key is read exclusively from your local environment (`os.environ.get("CURSEFORGE_API_KEY")`) and is **never printed, logged, or written to any file**. If unset, `scan_updates.py` gracefully falls back to extracting `mod_id`, `display_name`, `current_version`, `display_url`, and `curseforge_fingerprint` for unresolved jars.
 
 ## Requirements
 
