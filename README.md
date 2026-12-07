@@ -1,51 +1,71 @@
-# MC Mod Auto-Updater (Agent Skill)
+# MC Mod Auto-Updater (AI Agent Skill)
 
-A launcher-agnostic AI Agent Skill for **updating Minecraft mods and automatically verifying compatibility on an isolated, muted Windows hidden desktop**—without opening or controlling any Minecraft launcher, without stealing mouse/keyboard focus, and without playing background audio.
+An **AI Agent Skill** (built for Antigravity, Claude Code, Codex, Cursor, Gemini CLI, and other Agent Skills-compatible agents) that automatically updates Minecraft mods and verifies every batch inside an **isolated, muted Windows hidden desktop**—without opening any launcher, stealing mouse/keyboard focus, or playing background audio.
 
-## Highlights
+> **Designed purely for AI Agents**: Users install this Skill into their AI agent and trigger it via `/mc-mod-auto-updater` or natural language. The bundled Python scripts under `scripts/` are internal helpers invoked automatically by the Agent—no manual CLI usage is required.
 
-- **Launcher-Agnostic Auto-Discovery** ([discover_instances.py](./skills/mc-mod-auto-updater/scripts/discover_instances.py)): Scans standard `.minecraft`, Axolotl, Prism/MultiMC, Modrinth App, PCL2, or custom profile folders to locate `mods/`, `logs/`, `crash-reports/`, version JSON, libraries, assets, natives, and Java runtimes. Prompts the user when multiple instances exist.
-- **Multi-Mode Update & Dependency Analysis** ([scan_updates.py](./skills/mc-mod-auto-updater/scripts/scan_updates.py)):
-  - **Mode 1 — Direct API**: Modrinth bulk SHA-1 lookup (zero config) + CurseForge MurmurHash2 fingerprint batch lookup (auto-enabled when local `CURSEFORGE_API_KEY` is set; never printed or committed).
-  - **Mode 2 — Web Search Fallback**: When `CURSEFORGE_API_KEY` is unset, extracts `mod_id`, `display_name`, `current_version`, `display_url`, and fingerprints for unresolved jars so the agent can search for updates quickly.
-  - **Mode 3 — Built-in Browser Lookup**: Supports invoking the agent's built-in browser to inspect JS-rendered CurseForge Files tabs / GitHub Releases pages, filter by MC version & loader, and extract exact `fileId` / CDN URLs into `candidates.json`.
-  - Parses `neoforge.mods.toml` / `mods.toml` / `fabric.mod.json` and Jar-in-Jar bundles to detect duplicate mod IDs, reverse dependency upper bounds, and triage `safe` vs `risky` updates.
-- **Atomic Apply & Rollback** ([swap_mods.py](./skills/mc-mod-auto-updater/scripts/swap_mods.py)): Verifies download sizes and SHA-1 hashes before staging; automatically backs up replaced `.jar` files for instant one-command rollback.
-- **Silent Windows Hidden-Desktop Test Runner** ([launch_hidden_test.py](./skills/mc-mod-auto-updater/scripts/launch_hidden_test.py)):
-  - Spawns `java.exe` directly on a temporary invisible Windows desktop via Win32 `CreateDesktopW` (`STARTUPINFO.lpDesktop`) with `SW_HIDE`, so no window appears on screen and mouse/keyboard focus is never stolen—while retaining full hardware OpenGL acceleration for Sodium/Iris/Veil/Distant Horizons.
-  - Injects `ALSOFT_DRIVERS=null` so OpenAL Soft runs completely **muted** without modifying `options.txt`, while still firing `SoundEngine` / `MusicManager` events to catch audio-hook crashes.
-- **Automatic Crash & Log Analyzer** ([parse_crash.py](./skills/mc-mod-auto-updater/scripts/parse_crash.py)): Extracts FML/NeoForge dependency mismatches, hard mod incompatibilities (including Jar-in-Jar conflicts), Mixin errors, and offending mod stack frames from `crash-reports/` and `logs/latest.log`.
+## What the Agent Does for You
+
+1. **Launcher-Agnostic Instance Discovery**: Locates your Minecraft instance (`mods/`, `logs/`, `crash-reports/`, version JSON, libraries, assets, natives, and Java runtime) across Axolotl, Prism/MultiMC, Modrinth App, PCL2, or standard `.minecraft` layouts. If multiple instances exist, the Agent lists them and asks you to choose first.
+2. **Three-Tier Update Scanning & Dependency Audit**:
+   - **API Bulk Scan**: Modrinth SHA-1 bulk lookup (zero config) + CurseForge MurmurHash2 fingerprint batch lookup when `CURSEFORGE_API_KEY` is configured locally.
+   - **Smart Prompting**: If `CURSEFORGE_API_KEY` is not detected and non-Modrinth mods exist, the Agent notifies you so you can either point it to your existing custom env variable name, set `CURSEFORGE_API_KEY`, or let it fall back automatically.
+   - **Web Search & Built-in Browser Fallback**: Checks CurseForge Files tabs / GitHub Releases via web search or the Agent's built-in browser when no CurseForge key is used.
+   - Checks `neoforge.mods.toml` / `mods.toml` / `fabric.mod.json` and Jar-in-Jar bundles for duplicate mod IDs, reverse dependency upper bounds, and risk tiers (`safe` vs `risky`).
+3. **Safe Backup, Silent Hidden-Desktop Testing & Auto-Rollback**:
+   - Backs up every replaced `.jar` before applying updates in cohesive batches.
+   - Launches Minecraft directly on an independent invisible Windows desktop (`CreateDesktopW` + `SW_HIDE`, full hardware OpenGL acceleration for Sodium/Iris/Veil/Distant Horizons) with `ALSOFT_DRIVERS=null` so audio stays **completely muted** without editing `options.txt`.
+   - Monitors `logs/latest.log` and `crash-reports/` in real time, parses dependency/incompatibility/Mixin/stack-trace errors automatically, isolates and rolls back any incompatible mod, and finishes with a clean verification pass.
 
 ## Installation
 
-### Via `npx skills` (Antigravity / Claude Code / Codex / Cursor)
+### Via `npx skills` (Recommended)
 
 ```bash
-npx skills add HadesScience/mc-mod-auto-updater
+npx skills add HadesScience/mc-mod-auto-updater -g
 ```
 
-### Manual Installation (Antigravity Global Skill)
+### Manual Installation
 
-Copy `skills/mc-mod-auto-updater` into `~/.gemini/config/skills/mc-mod-auto-updater` (or `.agents/skills/mc-mod-auto-updater` inside a workspace).
+Copy `skills/mc-mod-auto-updater/` into your agent's global skills folder:
+
+- **Antigravity**: `~/.gemini/config/skills/mc-mod-auto-updater/`
+- **Claude Code**: `~/.claude/skills/mc-mod-auto-updater/`
+- **Cursor**: `~/.cursor/skills/mc-mod-auto-updater/`
+- **OpenAI Codex**: `~/.codex/skills/mc-mod-auto-updater/`
+
+## Usage
+
+Open your Minecraft instance folder (or provide its path) in your AI agent and run:
+
+```text
+/mc-mod-auto-updater
+```
+
+Or simply ask in natural language, e.g.:
+- *"Update all compatible mods in this modpack and verify them silently on a Windows hidden desktop."*
+- *"帮我更新这个整合包的模组，静音隐藏桌面测试，直到所有兼容模组都更到最新。"*
 
 ## Optional: CurseForge API Key Setup
 
-Modrinth scanning works out of the box with zero configuration. To enable automated batch scanning for CurseForge-only mods via MurmurHash2 fingerprints, set a local `CURSEFORGE_API_KEY` environment variable (obtainable for free from the [CurseForge Developer Console](https://console.curseforge.com/)):
+Modrinth works with zero setup. For fast, automated batch scanning of CurseForge-only mods, get a free **Core API Key** (`$2a$10$...`) from [CurseForge Developer Console](https://console.curseforge.com/) → **API Keys** *(note: do not use the Profile PAT `cfc_pat_...`)*, and save it to your local environment as `CURSEFORGE_API_KEY`:
 
 ```powershell
-# Windows PowerShell (use single quotes so '$' characters inside the key are not expanded)
+# Windows PowerShell (use single quotes so '$' inside the key is not expanded)
 [Environment]::SetEnvironmentVariable('CURSEFORGE_API_KEY', 'YOUR_API_KEY_HERE', 'User')
 
 # Verify without printing the key
 [bool]$env:CURSEFORGE_API_KEY
 ```
 
-The key is read exclusively from your local environment (`os.environ.get("CURSEFORGE_API_KEY")`) and is **never printed, logged, or written to any file**. If unset, `scan_updates.py` gracefully falls back to extracting `mod_id`, `display_name`, `current_version`, `display_url`, and `curseforge_fingerprint` for unresolved jars.
+- **Privacy**: Your key stays strictly in your local environment and is **never printed, logged, or committed**.
+- **Using a different variable name or System/Machine scope?** No problem—when the Agent prompts you that `CURSEFORGE_API_KEY` was not found, simply tell it which environment variable name you used (or ask it to continue via web search / built-in browser).
 
 ## Requirements
 
-- Python 3.10+ (standard library only — **zero external pip packages required**)
-- Windows 10/11 for `CreateDesktopW` hidden-desktop isolation (gracefully falls back on other OSes)
+- An AI Agent with local terminal execution capability (and optionally a built-in browser tool)
+- Python 3.10+ (standard library only — zero `pip` packages required)
+- Windows 10/11 for `CreateDesktopW` hidden-desktop isolation
 
 ## License
 
