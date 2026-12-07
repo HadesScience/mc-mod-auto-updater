@@ -4,7 +4,6 @@
 import argparse
 import hashlib
 import json
-import os
 import shutil
 import urllib.request
 from pathlib import Path
