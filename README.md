@@ -28,7 +28,7 @@ An **AI Agent Skill** for Antigravity, Claude Code, Cursor, OpenAI Codex, Gemini
   3. **Smart Prompt + Web Search / Built-in Browser Fallback** — if no CurseForge key is detected and non-Modrinth mods exist, the agent prompts you before falling back to web search or its built-in browser.
 - **Static Dependency & Jar-in-Jar Audit**: Reads `neoforge.mods.toml`, `mods.toml`, `fabric.mod.json`, and embedded `META-INF/jarjar/` bundles to catch duplicate mod IDs, reverse dependency upper bounds, and embedded library conflicts before launching.
 - **Atomic Backup, Crash Parsing & Auto-Rollback**: Backs up every replaced `.jar` before applying cohesive batches, monitors `logs/latest.log` and `crash-reports/` in real time, isolates breaking mods (including binary search on multi-mod batches), rolls them back cleanly, and finishes with a final clean verification pass.
-- **Optional Temporary-Copy World-Entry Deep Test**: After the 12-second title-screen verification passes, the agent offers an optional in-world test using Minecraft's `--quickPlaySingleplayer`. Your real save is **never touched**—a temporary copy is cloned into the conversation's temporary/scratch directory, mounted via a temporary NTFS junction during the test, and automatically cleaned up afterward.
+- **Optional Disposable World-Entry Deep Test**: After the 12-second title-screen verification passes, the agent offers an optional in-world test using Minecraft's `--quickPlaySingleplayer`. It **never reads, lists, or touches any existing save**—instead, it generates a brand-new lightweight superflat test world strictly inside the conversation's temporary/scratch directory, mounts it via a temporary NTFS junction during the test, and automatically deletes both afterward.
 
 ---
 
@@ -46,7 +46,7 @@ flowchart TD
     G -- "Yes" --> C
     G -- "No" --> H["5. Final Duplicate Check<br/>& 12s Clean Title-Screen Pass"]
     H --> I{"User Opts In to<br/>World-Entry Deep Test?"}
-    I -- "Yes" --> J["Clone Save to Conversation Temp Dir<br/>NTFS Junction + --quickPlaySingleplayer<br/>Auto-Cleanup & Report"]
+    I -- "Yes" --> J["Generate Brand-New Temp World in Scratch Dir<br/>NTFS Junction + --quickPlaySingleplayer<br/>Auto-Cleanup & Report"]
     I -- "No" --> K["Final Verification Report"]
 ```
 

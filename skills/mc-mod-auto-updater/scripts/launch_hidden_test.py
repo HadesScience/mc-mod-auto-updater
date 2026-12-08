@@ -7,10 +7,12 @@ startup logs & crash reports, and cleanly terminate when verified or crashed.
 import argparse
 import ctypes
 from ctypes import wintypes
+import gzip
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -329,14 +331,92 @@ def build_command(args, quick_play_world: str | None = None) -> list[str]:
     return [args.java] + jvm_args + [vdata["mainClass"]] + game_args
 
 
+def _nbt_str(s: str) -> bytes:
+    b = s.encode("utf-8")
+    return struct.pack(">H", len(b)) + b
+
+
+def _nbt_tag(tag_type: int, name: str, payload: bytes) -> bytes:
+    return struct.pack(">B", tag_type) + _nbt_str(name) + payload
+
+
+def _nbt_compound(name: str, entries: list[bytes]) -> bytes:
+    return _nbt_tag(10, name, b"".join(entries) + b"\x00")
+
+
+def write_minimal_test_level_dat(world_dir: Path, level_name: str = "MCAutoTestWorld"):
+    """Synthesize a minimal valid Minecraft 1.20+/1.21+ superflat level.dat
+    using pure stdlib (gzip + struct). Never reads or touches any user save.
+    """
+    # Tag types: 1=Byte, 3=Int, 4=Long, 8=String, 9=List, 10=Compound
+    layers = [
+        b"".join([
+            _nbt_tag(8, "block", _nbt_str("minecraft:bedrock")),
+            _nbt_tag(3, "height", struct.pack(">i", 1)),
+            b"\x00",
+        ]),
+        b"".join([
+            _nbt_tag(8, "block", _nbt_str("minecraft:dirt")),
+            _nbt_tag(3, "height", struct.pack(">i", 2)),
+            b"\x00",
+        ]),
+        b"".join([
+            _nbt_tag(8, "block", _nbt_str("minecraft:grass_block")),
+            _nbt_tag(3, "height", struct.pack(">i", 1)),
+            b"\x00",
+        ]),
+    ]
+    layers_list = struct.pack(">Bi", 10, len(layers)) + b"".join(layers)
+
+    flat_settings = _nbt_compound("settings", [
+        _nbt_tag(8, "biome", _nbt_str("minecraft:plains")),
+        _nbt_tag(1, "features", struct.pack(">b", 0)),
+        _nbt_tag(1, "lakes", struct.pack(">b", 0)),
+        _nbt_tag(9, "layers", layers_list),
+        _nbt_tag(9, "structure_overrides", struct.pack(">Bi", 8, 0)),
+    ])
+    overworld_gen = _nbt_compound("generator", [
+        _nbt_tag(8, "type", _nbt_str("minecraft:flat")),
+        flat_settings,
+    ])
+    overworld_dim = _nbt_compound("minecraft:overworld", [
+        _nbt_tag(8, "type", _nbt_str("minecraft:overworld")),
+        overworld_gen,
+    ])
+    dimensions = _nbt_compound("dimensions", [overworld_dim])
+    world_gen = _nbt_compound("WorldGenSettings", [
+        _nbt_tag(1, "bonus_chest", struct.pack(">b", 0)),
+        _nbt_tag(1, "generate_features", struct.pack(">b", 0)),
+        _nbt_tag(4, "seed", struct.pack(">q", 123456789)),
+        dimensions,
+    ])
+    now_ms = int(time.time() * 1000)
+    data_compound = _nbt_compound("Data", [
+        _nbt_tag(1, "allowCommands", struct.pack(">b", 1)),
+        _nbt_tag(3, "DataVersion", struct.pack(">i", 3465)),  # 1.20.1; DFU upgrades cleanly to 1.21.x+
+        _nbt_tag(1, "Difficulty", struct.pack(">b", 0)),
+        _nbt_tag(3, "GameType", struct.pack(">i", 1)),  # Creative
+        _nbt_tag(1, "hardcore", struct.pack(">b", 0)),
+        _nbt_tag(1, "initialized", struct.pack(">b", 0)),
+        _nbt_tag(4, "LastPlayed", struct.pack(">q", now_ms)),
+        _nbt_tag(8, "LevelName", _nbt_str(level_name)),
+        _nbt_tag(3, "version", struct.pack(">i", 19133)),
+        world_gen,
+    ])
+    root_nbt = _nbt_compound("", [data_compound])
+    world_dir.mkdir(parents=True, exist_ok=True)
+    with gzip.open(world_dir / "level.dat", "wb") as fp:
+        fp.write(root_nbt)
+
+
 class TempWorldMount:
-    """Clone an existing singleplayer save into an external temporary directory
-    (e.g. conversation scratch dir) and mount it into <game_dir>/saves/ via a
-    temporary NTFS directory junction (Windows) or symlink (POSIX) so the real
-    save is never modified and the copy stays outside the Minecraft instance.
+    """Generate a brand-new disposable superflat test world strictly inside an
+    external temporary directory (e.g. conversation scratch dir) and mount it
+    into <game_dir>/saves/ via a temporary NTFS directory junction (Windows) or
+    symlink (POSIX). Never reads, lists, or touches any existing user save.
     """
 
-    def __init__(self, game_dir: Path, world_source: str, temp_root: Path, keep_temp: bool = False):
+    def __init__(self, game_dir: Path, temp_root: Path, keep_temp: bool = False):
         self.game_dir = game_dir
         self.temp_root = temp_root
         self.keep_temp = keep_temp
@@ -344,24 +424,11 @@ class TempWorldMount:
         self.junction_path: Path | None = None
         self.junction_name: str = ""
 
-        src = Path(world_source)
-        if not src.is_dir():
-            src = game_dir / "saves" / world_source
-        if not src.is_dir() or not (src / "level.dat").is_file():
-            raise FileNotFoundError(
-                f"Valid Minecraft world (containing level.dat) not found: {world_source}"
-            )
-        self.source_world = src.resolve()
-
     def setup(self) -> str:
         self.temp_root.mkdir(parents=True, exist_ok=True)
         tag = f"{os.getpid()}_{int(time.time())}"
-        self.temp_world_dir = (self.temp_root / f"mc_world_clone_{tag}").resolve()
-        shutil.copytree(
-            self.source_world,
-            self.temp_world_dir,
-            ignore=shutil.ignore_patterns("session.lock"),
-        )
+        self.temp_world_dir = (self.temp_root / f"mc_temp_world_{tag}").resolve()
+        write_minimal_test_level_dat(self.temp_world_dir, level_name=f"MCAutoTest_{tag}")
 
         saves_dir = self.game_dir / "saves"
         saves_dir.mkdir(parents=True, exist_ok=True)
@@ -458,14 +525,14 @@ def main():
     ap.add_argument("--no-hidden-desktop", action="store_true", help="Disable CreateDesktopW hidden desktop")
     ap.add_argument("--stdout-log", default="", help="Optional path to capture JVM stdout/stderr")
     ap.add_argument(
-        "--world-source",
-        default="",
-        help="Optional save name (in saves/) or world path to clone for an isolated --quickPlaySingleplayer deep test",
+        "--test-world",
+        action="store_true",
+        help="Generate a brand-new disposable superflat test world in --world-temp-dir and join it via --quickPlaySingleplayer (never touches existing saves)",
     )
     ap.add_argument(
         "--world-temp-dir",
         default="",
-        help="Directory to store the temporary cloned world (e.g. conversation scratch dir; never modifies real saves/)",
+        help="Directory to store the temporary generated world (e.g. conversation scratch dir; never touches existing saves)",
     )
     ap.add_argument(
         "--world-settle",
@@ -476,7 +543,7 @@ def main():
     ap.add_argument(
         "--keep-temp-world",
         action="store_true",
-        help="Keep the temporary cloned world in --world-temp-dir after the test (junction in saves/ is always removed)",
+        help="Keep the temporary generated world in --world-temp-dir after the test (junction in saves/ is always removed)",
     )
     args = ap.parse_args()
 
@@ -487,16 +554,14 @@ def main():
 
     world_mount: TempWorldMount | None = None
     quick_play_world: str | None = None
-    if args.world_source:
+    if args.test_world:
         temp_root = Path(args.world_temp_dir) if args.world_temp_dir else Path(tempfile.gettempdir()) / "mc_mod_auto_updater_worlds"
         world_mount = TempWorldMount(
             game_dir=game_dir,
-            world_source=args.world_source,
             temp_root=temp_root,
             keep_temp=args.keep_temp_world,
         )
         quick_play_world = world_mount.setup()
-        print(f"WORLD_SOURCE={world_mount.source_world}", flush=True)
         print(f"WORLD_TEMP_DIR={world_mount.temp_world_dir}", flush=True)
         print(f"WORLD_JUNCTION={world_mount.junction_path}", flush=True)
 
