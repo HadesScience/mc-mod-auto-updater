@@ -10,8 +10,10 @@ from ctypes import wintypes
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -224,7 +226,7 @@ def rule_allows_windows(rules) -> bool:
     return allowed
 
 
-def build_command(args) -> list[str]:
+def build_command(args, quick_play_world: str | None = None) -> list[str]:
     vjson_path = Path(args.version_json)
     vdata = json.loads(vjson_path.read_text(encoding="utf-8"))
     version_id = vdata.get("id") or vjson_path.stem
@@ -321,7 +323,91 @@ def build_command(args) -> list[str]:
             else:
                 game_args.append(sub(val))
 
+    if quick_play_world:
+        game_args.extend(["--quickPlaySingleplayer", quick_play_world])
+
     return [args.java] + jvm_args + [vdata["mainClass"]] + game_args
+
+
+class TempWorldMount:
+    """Clone an existing singleplayer save into an external temporary directory
+    (e.g. conversation scratch dir) and mount it into <game_dir>/saves/ via a
+    temporary NTFS directory junction (Windows) or symlink (POSIX) so the real
+    save is never modified and the copy stays outside the Minecraft instance.
+    """
+
+    def __init__(self, game_dir: Path, world_source: str, temp_root: Path, keep_temp: bool = False):
+        self.game_dir = game_dir
+        self.temp_root = temp_root
+        self.keep_temp = keep_temp
+        self.temp_world_dir: Path | None = None
+        self.junction_path: Path | None = None
+        self.junction_name: str = ""
+
+        src = Path(world_source)
+        if not src.is_dir():
+            src = game_dir / "saves" / world_source
+        if not src.is_dir() or not (src / "level.dat").is_file():
+            raise FileNotFoundError(
+                f"Valid Minecraft world (containing level.dat) not found: {world_source}"
+            )
+        self.source_world = src.resolve()
+
+    def setup(self) -> str:
+        self.temp_root.mkdir(parents=True, exist_ok=True)
+        tag = f"{os.getpid()}_{int(time.time())}"
+        self.temp_world_dir = (self.temp_root / f"mc_world_clone_{tag}").resolve()
+        shutil.copytree(
+            self.source_world,
+            self.temp_world_dir,
+            ignore=shutil.ignore_patterns("session.lock"),
+        )
+
+        saves_dir = self.game_dir / "saves"
+        saves_dir.mkdir(parents=True, exist_ok=True)
+        self.junction_name = f"__mc_autotest_tmp_{os.getpid()}"
+        self.junction_path = saves_dir / self.junction_name
+        if self.junction_path.exists() or self.junction_path.is_symlink():
+            self._remove_junction()
+
+        if IS_WINDOWS:
+            res = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(self.junction_path), str(self.temp_world_dir)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            if res.returncode != 0:
+                shutil.rmtree(self.temp_world_dir, ignore_errors=True)
+                raise RuntimeError(f"Failed to create NTFS junction: {res.stderr or res.stdout}")
+        else:
+            os.symlink(self.temp_world_dir, self.junction_path, target_is_directory=True)
+
+        return self.junction_name
+
+    def _remove_junction(self):
+        if not self.junction_path:
+            return
+        try:
+            if IS_WINDOWS:
+                # os.rmdir removes ONLY the NTFS junction reparse point, never its target
+                if self.junction_path.exists():
+                    os.rmdir(self.junction_path)
+            else:
+                if self.junction_path.is_symlink():
+                    self.junction_path.unlink()
+        except Exception:
+            if IS_WINDOWS:
+                subprocess.run(
+                    ["cmd", "/c", "rmdir", str(self.junction_path)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+
+    def cleanup(self):
+        self._remove_junction()
+        if self.temp_world_dir and not self.keep_temp:
+            shutil.rmtree(self.temp_world_dir, ignore_errors=True)
 
 
 def read_shared(path: Path) -> str:
@@ -346,6 +432,15 @@ def is_menu_ready(log_text: str) -> bool:
     return False
 
 
+def is_world_ready(log_text: str) -> bool:
+    """Detect that the integrated server started and the player joined the singleplayer world."""
+    if re.search(r"\bjoined the game\b", log_text):
+        return True
+    if re.search(r"logged in with entity id \d+", log_text):
+        return True
+    return False
+
+
 def main():
     ap = argparse.ArgumentParser(description="Launch Minecraft in an isolated Windows hidden desktop with audio muted.")
     ap.add_argument("--game-dir", required=True)
@@ -362,6 +457,27 @@ def main():
     ap.add_argument("--no-mute", action="store_true", help="Disable ALSOFT_DRIVERS=null muting")
     ap.add_argument("--no-hidden-desktop", action="store_true", help="Disable CreateDesktopW hidden desktop")
     ap.add_argument("--stdout-log", default="", help="Optional path to capture JVM stdout/stderr")
+    ap.add_argument(
+        "--world-source",
+        default="",
+        help="Optional save name (in saves/) or world path to clone for an isolated --quickPlaySingleplayer deep test",
+    )
+    ap.add_argument(
+        "--world-temp-dir",
+        default="",
+        help="Directory to store the temporary cloned world (e.g. conversation scratch dir; never modifies real saves/)",
+    )
+    ap.add_argument(
+        "--world-settle",
+        type=int,
+        default=15,
+        help="Seconds to stay in-world after joining to catch tick/render/server crashes",
+    )
+    ap.add_argument(
+        "--keep-temp-world",
+        action="store_true",
+        help="Keep the temporary cloned world in --world-temp-dir after the test (junction in saves/ is always removed)",
+    )
     args = ap.parse_args()
 
     game_dir = Path(args.game_dir)
@@ -369,7 +485,22 @@ def main():
     crash_dir = game_dir / "crash-reports"
     stdout_log = args.stdout_log or str(game_dir / "logs" / "hidden_test_stdout.log")
 
-    cmd = build_command(args)
+    world_mount: TempWorldMount | None = None
+    quick_play_world: str | None = None
+    if args.world_source:
+        temp_root = Path(args.world_temp_dir) if args.world_temp_dir else Path(tempfile.gettempdir()) / "mc_mod_auto_updater_worlds"
+        world_mount = TempWorldMount(
+            game_dir=game_dir,
+            world_source=args.world_source,
+            temp_root=temp_root,
+            keep_temp=args.keep_temp_world,
+        )
+        quick_play_world = world_mount.setup()
+        print(f"WORLD_SOURCE={world_mount.source_world}", flush=True)
+        print(f"WORLD_TEMP_DIR={world_mount.temp_world_dir}", flush=True)
+        print(f"WORLD_JUNCTION={world_mount.junction_path}", flush=True)
+
+    cmd = build_command(args, quick_play_world=quick_play_world)
     env = os.environ.copy()
     if not args.no_mute:
         # OpenAL Soft null backend: SoundEngine & PlaySoundEvent still work normally,
@@ -379,19 +510,22 @@ def main():
     start_ts = time.time()
     old_crashes = set(os.listdir(crash_dir)) if crash_dir.is_dir() else set()
 
-    proc = HiddenProcess(
-        cmd=cmd,
-        cwd=str(game_dir),
-        env=env,
-        stdout_path=stdout_log,
-        use_hidden_desktop=not args.no_hidden_desktop,
-    )
-    print(f"LAUNCHED_PID={proc.pid}", flush=True)
-    print(f"DESKTOP_MODE={proc.desktop_mode}", flush=True)
-    print(f"MUTED={not args.no_mute}", flush=True)
-
+    proc: HiddenProcess | None = None
     menu_at = None
+    world_at = None
     try:
+        proc = HiddenProcess(
+            cmd=cmd,
+            cwd=str(game_dir),
+            env=env,
+            stdout_path=stdout_log,
+            use_hidden_desktop=not args.no_hidden_desktop,
+        )
+        print(f"LAUNCHED_PID={proc.pid}", flush=True)
+        print(f"DESKTOP_MODE={proc.desktop_mode}", flush=True)
+        print(f"MUTED={not args.no_mute}", flush=True)
+        print(f"TEST_MODE={'world_entry' if quick_play_world else 'title_screen'}", flush=True)
+
         while time.time() - start_ts < args.timeout:
             rc = proc.poll()
             cur_crashes = set(os.listdir(crash_dir)) if crash_dir.is_dir() else set()
@@ -413,12 +547,22 @@ def main():
 
             if log_path.is_file() and log_path.stat().st_mtime >= start_ts - 2:
                 txt = read_shared(log_path)
-                if menu_at is None:
-                    if is_menu_ready(txt):
-                        menu_at = time.time() - start_ts
-                        print(f"MENU_REACHED_AT={menu_at:.1f}s", flush=True)
+                if menu_at is None and is_menu_ready(txt):
+                    menu_at = time.time() - start_ts
+                    print(f"MENU_REACHED_AT={menu_at:.1f}s", flush=True)
+
+                if quick_play_world:
+                    if world_at is None:
+                        if is_world_ready(txt):
+                            world_at = time.time() - start_ts
+                            print(f"WORLD_JOINED_AT={world_at:.1f}s", flush=True)
+                    else:
+                        if (time.time() - start_ts) - world_at >= args.world_settle:
+                            print("RESULT=SUCCESS", flush=True)
+                            print(f"TOTAL_ELAPSED={time.time() - start_ts:.1f}s", flush=True)
+                            return 0
                 else:
-                    if (time.time() - start_ts) - menu_at >= args.settle:
+                    if menu_at is not None and (time.time() - start_ts) - menu_at >= args.settle:
                         print("RESULT=SUCCESS", flush=True)
                         print(f"TOTAL_ELAPSED={time.time() - start_ts:.1f}s", flush=True)
                         return 0
@@ -428,7 +572,12 @@ def main():
         print("RESULT=TIMEOUT", flush=True)
         return 4
     finally:
-        proc.kill_and_cleanup()
+        if proc is not None:
+            proc.kill_and_cleanup()
+        if world_mount is not None:
+            time.sleep(0.5)
+            world_mount.cleanup()
+            print("WORLD_CLEANUP=DONE", flush=True)
 
 
 if __name__ == "__main__":

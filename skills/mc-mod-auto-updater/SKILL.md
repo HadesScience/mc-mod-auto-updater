@@ -130,11 +130,32 @@ python scripts/swap_mods.py rollback \
   --keys bad_mod_key
 ```
 
-### Step 5: Final Clean Verification & Report
+### Step 5: Final Clean Verification, Optional World-Entry Deep Test & Report
 
 1. Re-run `scan_updates.py --check-dups-only` to verify **zero duplicate mod IDs** (watch out for mods with self-updaters like Distant Horizons leaving a second jar behind).
-2. Run one final `launch_hidden_test.py` pass after all rollbacks/cleanups to confirm the exact final `mods/` folder starts cleanly.
-3. Present a structured summary to the user:
+2. Run one final `launch_hidden_test.py` pass (`--settle 12`) after all rollbacks/cleanups to confirm the exact final `mods/` folder reaches the title screen and survives the 12-second settle window cleanly.
+3. **Offer Optional Temporary-Copy World-Entry Deep Test (After 12s Verification Passes)**:
+   - Once the 12-second title-screen verification passes, present the summary and **ask the user** whether they want to run an optional **in-world deep verification** (catches world-gen, block-entity/entity tick, server-config, and in-world rendering crashes).
+   - List the available singleplayer worlds from `discover_instances.py` (`saves`). If the user opts in (and chooses a save when multiple exist), run `launch_hidden_test.py` with `--world-source` and `--world-temp-dir` pointing to the **current conversation's temporary/scratch directory** (e.g., `<conversation_temp_dir>/world_test`):
+
+```bash
+python scripts/launch_hidden_test.py \
+  --game-dir "<game_dir>" \
+  --version-json "<version_json>" \
+  --libraries-dir "<libraries_dir>" \
+  --assets-dir "<assets_dir>" \
+  --natives-dir "<natives_dir>" \
+  --java "<java_exe>" \
+  --world-source "<selected_save_name>" \
+  --world-temp-dir "<conversation_temp_dir>/world_test" \
+  --world-settle 15 \
+  --timeout 360
+```
+
+   - **Strict Save Isolation**: The real save in `<game_dir>/saves/` is **never opened or modified**. The script clones it into `<conversation_temp_dir>/world_test` (ignoring `session.lock`), mounts the clone via a temporary NTFS directory junction (`__mc_autotest_tmp_<pid>`), launches Minecraft with `--quickPlaySingleplayer`, waits for `WORLD_JOINED_AT` + `--world-settle` seconds, and automatically removes both the junction and the temporary clone in `finally:`.
+   - If the in-world test crashes, run `parse_crash.py`, isolate/roll back the offending mod, and re-verify cleanly.
+4. Present a structured summary to the user:
    - Updated & verified mods (old version → new version, plus any newly added required dependencies)
    - Rolled-back / skipped mods with exact root-cause diagnostics from logs
+   - Title-screen (12s) and optional in-world deep test results
    - Backup folder location for easy manual recovery

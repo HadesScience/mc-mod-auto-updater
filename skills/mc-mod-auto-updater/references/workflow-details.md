@@ -31,3 +31,10 @@
 - `launch_hidden_test.py` uses Win32 `CreateDesktopW` to create a temporary invisible desktop (`MCAutoTest_<pid>`) and starts `java.exe` with `STARTUPINFO.lpDesktop` pointing to it.
 - Full hardware OpenGL / WGL acceleration works on a hidden Windows desktop (unlike `SW_MINIMIZE`, which collapses framebuffer dimensions to `0x0`), allowing Sodium, Iris, Veil, and Distant Horizons to initialize shaders normally while keeping the user's screen completely undisturbed.
 - If the script is already running inside an isolated/sandboxed Windows desktop (where `CreateDesktopW` may return `ERROR_ACCESS_DENIED`), it automatically falls back to launching directly in the current isolated desktop.
+
+## 5. Optional Temporary-Copy World-Entry Deep Test
+
+- Offered to the user **after** the 12-second title-screen clean verification succeeds.
+- Never opens or modifies any real save under `<game_dir>/saves/`.
+- Clones the selected save into the conversation's temporary/scratch directory (`--world-temp-dir`), mounts it briefly via a Win32 NTFS directory junction (`mklink /J` — no admin rights required) under `<game_dir>/saves/__mc_autotest_tmp_<pid>`, and launches with Minecraft 1.20+ `--quickPlaySingleplayer`.
+- Waits for `joined the game` / `logged in with entity id` plus `--world-settle` (default 15s) to catch world-gen, block-entity/entity tick, server-config, and in-world rendering crashes, then automatically unmounts the junction (`os.rmdir`) and removes the temporary clone in `finally:`.

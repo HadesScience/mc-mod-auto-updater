@@ -202,12 +202,19 @@ def discover(search_roots: list[Path], max_depth: int = 4) -> list[dict]:
                 natives = find_natives_dir(path, meta_root, vid)
                 log_cfg = (meta_root / "log_configs" / "client-1.12.xml") if meta_root else None
                 jar_count = sum(1 for f in (path / "mods").iterdir() if f.is_file() and f.name.endswith(".jar"))
+                saves_dir = path / "saves"
+                saves = []
+                if saves_dir.is_dir():
+                    for sd in sorted(saves_dir.iterdir(), key=lambda x: x.name.lower()):
+                        if sd.is_dir() and not sd.name.startswith("__mc_autotest_tmp_") and (sd / "level.dat").is_file():
+                            saves.append(sd.name)
                 instances.append({
                     "name": meta["name"],
                     "game_dir": str(path.resolve()),
                     "mods_dir": str((path / "mods").resolve()),
                     "logs_dir": str((path / "logs").resolve()),
                     "crash_dir": str((path / "crash-reports").resolve()),
+                    "saves": saves,
                     "enabled_jar_count": jar_count,
                     "mc_version": meta["mc_version"],
                     "loader": meta["loader"],
