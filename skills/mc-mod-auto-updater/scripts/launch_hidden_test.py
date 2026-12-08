@@ -16,6 +16,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -75,6 +76,18 @@ if IS_WINDOWS:
     user32.CloseDesktop.argtypes = [wintypes.HANDLE]
     user32.CloseDesktop.restype = wintypes.BOOL
 
+    user32.ClipCursor.argtypes = [ctypes.POINTER(wintypes.RECT)]
+    user32.ClipCursor.restype = wintypes.BOOL
+
+    user32.GetClipCursor.argtypes = [ctypes.POINTER(wintypes.RECT)]
+    user32.GetClipCursor.restype = wintypes.BOOL
+
+    user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+    user32.GetSystemMetrics.restype = ctypes.c_int
+
+    SM_CXVIRTUALSCREEN = 78
+    SM_CYVIRTUALSCREEN = 79
+
     kernel32.CreateProcessW.argtypes = [
         wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p,
         wintypes.BOOL, wintypes.DWORD, ctypes.c_void_p, wintypes.LPCWSTR,
@@ -93,6 +106,58 @@ def _build_env_block(env: dict[str, str]):
     """Build a NUL-terminated UTF-16LE environment block for CreateProcessW."""
     block = "".join(f"{k}={v}\0" for k, v in env.items()) + "\0"
     return ctypes.create_unicode_buffer(block)
+
+
+def release_cursor_clip() -> bool:
+    """Release any Win32 ClipCursor confinement (shared across WinSta0 desktops)."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        return bool(user32.ClipCursor(None))
+    except Exception:
+        return False
+
+
+class CursorClipGuard:
+    """Background guard that immediately releases Win32 ClipCursor locks caused by
+    Minecraft/GLFW grabbing the mouse inside a hidden desktop (--test-world).
+    On Windows, ClipCursor is scoped to the Window Station (WinSta0), not per-desktop.
+    """
+
+    def __init__(self, interval: float = 0.05):
+        self.interval = interval
+        self.release_count = 0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self):
+        if not IS_WINDOWS:
+            return
+        self._thread = threading.Thread(target=self._run, name="CursorClipGuard", daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        rect = wintypes.RECT()
+        while not self._stop.is_set():
+            try:
+                if user32.GetClipCursor(ctypes.byref(rect)):
+                    virt_w = user32.GetSystemMetrics(SM_CXVIRTUALSCREEN)
+                    virt_h = user32.GetSystemMetrics(SM_CYVIRTUALSCREEN)
+                    clip_w = rect.right - rect.left
+                    clip_h = rect.bottom - rect.top
+                    if virt_w > 0 and virt_h > 0 and (clip_w < virt_w or clip_h < virt_h):
+                        if user32.ClipCursor(None):
+                            self.release_count += 1
+            except Exception:
+                pass
+            self._stop.wait(self.interval)
+
+    def stop(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+            self._thread = None
+        release_cursor_clip()
 
 
 class HiddenProcess:
@@ -197,6 +262,9 @@ class HiddenProcess:
         if self._hdesk:
             user32.CloseDesktop(self._hdesk)
             self._hdesk = None
+        # Always release ClipCursor after terminating the hidden process so a
+        # force-killed GLFW window never leaves the user's cursor trapped.
+        release_cursor_clip()
         if self._stdout_fp:
             try:
                 self._stdout_fp.close()
@@ -576,9 +644,14 @@ def main():
     old_crashes = set(os.listdir(crash_dir)) if crash_dir.is_dir() else set()
 
     proc: HiddenProcess | None = None
+    cursor_guard: CursorClipGuard | None = None
     menu_at = None
     world_at = None
     try:
+        if quick_play_world and IS_WINDOWS:
+            cursor_guard = CursorClipGuard()
+            cursor_guard.start()
+
         proc = HiddenProcess(
             cmd=cmd,
             cwd=str(game_dir),
@@ -639,6 +712,11 @@ def main():
     finally:
         if proc is not None:
             proc.kill_and_cleanup()
+        if cursor_guard is not None:
+            cursor_guard.stop()
+            print(f"CURSOR_CLIP_RELEASES={cursor_guard.release_count}", flush=True)
+        else:
+            release_cursor_clip()
         if world_mount is not None:
             time.sleep(0.5)
             world_mount.cleanup()
