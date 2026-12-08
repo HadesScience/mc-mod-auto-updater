@@ -152,7 +152,7 @@ python scripts/launch_hidden_test.py \
   --timeout 360
 ```
 
-   - **Strict Save Isolation**: The script synthesizes a brand-new, lightweight disposable superflat `level.dat` strictly inside `<conversation_temp_dir>/world_test`, mounts it briefly via a temporary NTFS directory junction (`__mc_autotest_tmp_<pid>`), launches Minecraft with `--quickPlaySingleplayer`, waits for `WORLD_JOINED_AT` + `--world-settle` seconds, and automatically removes both the junction and the temporary world in `finally:`.
+   - **Strict Save Isolation & Cursor Protection**: The script synthesizes a brand-new, lightweight disposable superflat `level.dat` strictly inside `<conversation_temp_dir>/world_test`, mounts it briefly via a temporary NTFS directory junction (`__mc_autotest_tmp_<pid>`), launches Minecraft with `--quickPlaySingleplayer`, runs a background Win32 `ClipCursor` guard (plus unconditional `ClipCursor(None)` on exit) so GLFW mouse grabs never trap the user's cursor, waits for `WORLD_JOINED_AT` + `--world-settle` seconds, and automatically removes both the junction and the temporary world in `finally:`.
    - If the in-world test crashes, run `parse_crash.py`, isolate/roll back the offending mod, and re-verify cleanly.
 4. Present a structured summary to the user:
    - Updated & verified mods (old version → new version, plus any newly added required dependencies)
