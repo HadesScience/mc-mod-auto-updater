@@ -1,4 +1,8 @@
-# MC Mod Auto-Updater
+<p align="center">
+  <img src="./assets/logo.svg" alt="MC Mod Auto-Updater Logo" width="120" />
+</p>
+
+<h1 align="center">MC Mod Auto-Updater</h1>
 
 <p align="center">
   <strong>English</strong> | <a href="./README.zh-CN.md">简体中文</a>
