@@ -68,13 +68,24 @@ flowchart TD
 
 ## Installation
 
-### Via `npx skills` (Recommended)
+### Option 1: Ask Your AI Agent to Install (Copy & Paste Prompt, Recommended)
+
+Copy and paste the following prompt directly into your AI Agent (Antigravity, Claude Code, Cursor, OpenAI Codex, OpenCode, etc.):
+
+```text
+Please install the "mc-mod-auto-updater" Agent Skill from https://github.com/HadesScience/mc-mod-auto-updater into your global skills directory:
+1. If `npx` is available, you can run `npx skills add HadesScience/mc-mod-auto-updater -g`; otherwise clone or download the repository to a temporary folder and copy `skills/mc-mod-auto-updater/` into your global skills directory (e.g., `~/.gemini/config/skills/mc-mod-auto-updater/`, `~/.claude/skills/mc-mod-auto-updater/`, `~/.cursor/skills/mc-mod-auto-updater/`, `~/.codex/skills/mc-mod-auto-updater/`, or `~/.config/opencode/skills/mc-mod-auto-updater/`).
+2. Remove any temporary download/clone files when done.
+3. Verify that `SKILL.md`, `references/workflow-details.md`, and all 5 Python scripts under `scripts/` are installed cleanly, and confirm when `/mc-mod-auto-updater` is ready to use.
+```
+
+### Option 2: Via `npx skills`
 
 ```bash
 npx skills add HadesScience/mc-mod-auto-updater -g
 ```
 
-### Manual Installation
+### Option 3: Manual Installation
 
 Copy `skills/mc-mod-auto-updater/` into your agent's global skills directory:
 
