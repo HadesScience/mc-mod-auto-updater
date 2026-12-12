@@ -1,26 +1,33 @@
 ---
 name: mc-mod-auto-updater
 description: >-
-  Launcher-agnostic Minecraft mod update, dependency/conflict analysis, and
-  automated Windows hidden-desktop launch testing workflow. Use when the user
-  asks to update Minecraft mods (NeoForge/Forge/Fabric), check Modrinth or
-  CurseForge updates, test mod updates silently in the background on a Windows
-  hidden desktop without opening a launcher, automatically parse crash logs, or
-  bisect and roll back incompatible mod updates until all compatible mods are up
-  to date.
+  Minecraft mod update, dependency/conflict analysis, and automated Windows
+  hidden-desktop launch testing workflow. Automatically delegates mod mutations
+  to the Axolotl Launcher skill & local `axolotl` MCP server when an Axolotl
+  Launcher instance is detected (to keep launcher metadata and rollback backups
+  in sync), and works launcher-agnostically on disk for all other launchers.
+  Use when the user asks to update Minecraft mods (NeoForge/Forge/Fabric),
+  check Modrinth or CurseForge updates, test mod updates silently in the
+  background on a Windows hidden desktop, automatically parse crash logs, or
+  bisect and roll back incompatible mod updates until all compatible mods are
+  up to date.
 ---
 
 # Minecraft Mod Auto-Updater (Hidden-Desktop Verified)
 
-Update Minecraft mods directly on disk—without controlling any launcher—and verify every batch by launching Minecraft inside an isolated **Windows hidden desktop** (`CreateDesktopW`), monitoring `logs/latest.log` and `crash-reports/`, and automatically isolating and rolling back any breaking update.
+Update Minecraft mods safely—automatically routing mod changes through the **Axolotl Launcher** `axolotl` skill & local `axolotl` MCP server whenever an Axolotl Launcher instance is detected, or operating directly on disk without any launcher otherwise—and verify every batch by launching Minecraft inside an isolated **Windows hidden desktop** (`CreateDesktopW`), monitoring `logs/latest.log` and `crash-reports/`, and automatically isolating and rolling back any breaking update.
 
 ## Core Principles
 
-1. **No Launcher Automation**: Locate the Minecraft instance directory (`mods/`, `logs/`, `crash-reports/`), version JSON, libraries, assets, natives, and Java runtime directly on disk.
-2. **Confirm Instance First**: Run [discover_instances.py](./scripts/discover_instances.py). If more than one instance is found, present the list to the user and ask which instance to update before touching any files.
-3. **Never Lose Original Jars**: Every replaced `.jar` is moved to a backup directory via [swap_mods.py](./scripts/swap_mods.py) before the new `.jar` is placed. Never delete original jars without a backup.
-4. **Hidden-Desktop & Muted Launch Testing**: Always run tests via [launch_hidden_test.py](./scripts/launch_hidden_test.py). It launches Minecraft on an independent Windows hidden desktop (`CreateDesktopW`, or the current isolated desktop if already sandboxed) so no game window ever appears on screen or steals mouse/keyboard focus, and sets `ALSOFT_DRIVERS=null` by default so OpenAL Soft initializes silently (still catching `PlaySoundEvent` / `MusicManager` crashes without outputting any audio to speakers or editing `options.txt`).
-5. **Verify Baseline First**: Before updating risky mods, confirm the current instance reaches the main menu cleanly (or note any pre-existing errors).
+1. **Axolotl Launcher Native MCP First (When Detected)**:
+   - If the target instance is managed by **Axolotl Launcher (美西螈启动器)**—e.g. `discover_instances.py` reports `"launcher": "axolotl"`, `axolotl_config.json` or `.axolotl/` exists in the instance directory, or the path resides under an Axolotl Launcher profiles folder—**first check whether the `axolotl` skill and local `axolotl` MCP server are installed and reachable** (e.g. read-only `get_launcher_info`).
+   - When both are available, **load and follow the `axolotl` skill** and perform all mod installs, updates, version switches, enable/disable toggles, removals, and rollbacks exclusively through `axolotl` MCP tools instead of editing `mods/` directly via `swap_mods.py`. Bypassing Axolotl Launcher on disk leaves stale `missing: true` ghost entries in the launcher database and desynchronizes native `.old` rollback backups.
+   - If Axolotl Launcher is not detected, or the `axolotl` skill / MCP server is unavailable or offline, seamlessly fall back to the launcher-agnostic direct-disk workflow (`swap_mods.py`).
+2. **No UI Automation**: Never automate launcher GUI windows. Locate the Minecraft instance directory (`mods/`, `logs/`, `crash-reports/`), version JSON, libraries, assets, natives, and Java runtime directly on disk (or query instance/content metadata via `axolotl` MCP when in Axolotl mode).
+3. **Confirm Instance First**: Run [discover_instances.py](./scripts/discover_instances.py). If more than one instance is found, present the list to the user and ask which instance to update before touching any files.
+4. **Never Lose Original Jars**: In Axolotl MCP mode, native update/switch jobs automatically retain verified local rollback backups (`resource_history_list` / `resource_history_rollback`). In direct-disk mode, every replaced `.jar` is moved to a backup directory via [swap_mods.py](./scripts/swap_mods.py) before the new `.jar` is placed. Never delete original jars without a backup.
+5. **Hidden-Desktop & Muted Launch Testing**: Always run tests via [launch_hidden_test.py](./scripts/launch_hidden_test.py). It launches Minecraft on an independent Windows hidden desktop (`CreateDesktopW`, or the current isolated desktop if already sandboxed) so no game window ever appears on screen or steals mouse/keyboard focus, and sets `ALSOFT_DRIVERS=null` by default so OpenAL Soft initializes silently (still catching `PlaySoundEvent` / `MusicManager` crashes without outputting any audio to speakers or editing `options.txt`).
+6. **Verify Baseline First**: Before updating risky mods, confirm the current instance reaches the main menu cleanly (or note any pre-existing errors).
 
 ## Workflow
 
@@ -33,7 +40,11 @@ python scripts/discover_instances.py --search "<path_or_cwd>"
 ```
 
 - If multiple instances are discovered, **stop and ask the user** which instance to target.
-- Verify the resolved paths: `game_dir`, `mods_dir`, `logs_dir`, `crash_dir`, `version_json`, `libraries_dir`, `assets_dir`, `natives_dir`, `java_exe`, `mc_version`, and `loader`.
+- Verify the resolved paths: `launcher`, `axolotl_instance_id`, `game_dir`, `mods_dir`, `logs_dir`, `crash_dir`, `version_json`, `libraries_dir`, `assets_dir`, `natives_dir`, `java_exe`, `mc_version`, and `loader`.
+- **Check Axolotl Launcher Mode**: If `launcher == "axolotl"` (or `axolotl_config.json` / `.axolotl/` is present):
+  1. Check if the `axolotl` skill and `axolotl` MCP server are available by reading the `axolotl` skill instructions and calling read-only `get_launcher_info`.
+  2. If reachable, enable **Axolotl MCP Mode** for Steps 2–5 (always follow the `axolotl` skill's `start_session` → `operations_get`/`install_job_get` → `end_session` lifecycle, and confirm no game process is running via `process_list` before mutating mods).
+  3. If unreachable or not installed, inform the user briefly (optionally mentioning that direct disk edits may leave `missing` entries in Axolotl Launcher) and fall back to direct-disk mode.
 
 ### Step 2: Scan Updates & Analyze Dependencies
 
@@ -73,6 +84,17 @@ If the user only wants **safe updates**, apply only `safe` candidates and report
 ### Step 3: Stage & Apply in Cohesive Batches
 
 Group updates into cohesive batches (typically 3–7 mods per batch; keep tightly coupled ecosystems together, e.g., Ars Nouveau + Ars Elemental + Sauce, or Sodium + Sodium Extra + Reese's Sodium Options, or Petrol's Parts + Petrolpark + JEI):
+
+- **In Axolotl MCP Mode (Preferred when Axolotl Launcher is detected)**:
+  - Follow the `axolotl` skill's **Plan → Review → Execute** workflow rather than running `swap_mods.py`:
+    1. Use `content_list` / `resource_check_updates` / `resource_list_releases` to map target mods to exact `entry_id` and `release_id` values.
+    2. Prepare updates/switches/installs via `resource_prepare_update`, `resource_prepare_switch`, or `resource_prepare_install` and poll `operations_get` to inspect the plan.
+    3. Execute the reviewed plan via `resource_execute_changes` or `resource_execute_plan`, polling `operations_get` and `install_job_get` until every job reaches `succeeded`.
+    4. Use `content_set_enabled` / `content_remove` for disabling or removing mods (never delete files directly from `mods/`).
+    5. Release launcher control with `end_session` once the batch finishes (or before exiting).
+  - For mods unavailable from sources supported by Axolotl MCP (e.g., manual GitHub Releases), clearly note them or only fall back to `swap_mods.py` if the user explicitly approves.
+
+- **In Direct-Disk Mode (All other launchers or when Axolotl MCP is unavailable)**:
 
 ```bash
 # Stage downloads and verify file sizes / SHA-1
@@ -120,7 +142,9 @@ python scripts/parse_crash.py --game-dir "<game_dir>"
   4. **Intermittent parallel-loading race** (e.g., duplicate Registrate registration from a non-thread-safe mixin): Confirm by re-running once before blaming the batch.
   5. **Unclear culprit in a multi-mod batch**: Binary-search (roll back half the batch and re-test) until the exact culprit is isolated.
 
-Rollback command:
+Rollback:
+- **In Axolotl MCP Mode**: Query `resource_history_list` for the updated `entry_id` and call `resource_history_rollback` (when `backup_available: true`), or switch back to the prior release via `resource_prepare_switch` → `resource_execute_changes` (or `resource_prepare_install` + `content_remove` if needed), polling `operations_get` / `install_job_get` until `succeeded`.
+- **In Direct-Disk Mode**:
 
 ```bash
 python scripts/swap_mods.py rollback \

@@ -12,26 +12,39 @@ from pathlib import Path
 
 
 def detect_from_configs(game_dir: Path) -> dict:
-    info = {"name": game_dir.name, "mc_version": None, "loader": None, "loader_version": None}
+    info = {
+        "name": game_dir.name,
+        "launcher": "unknown",
+        "axolotl_instance_id": None,
+        "mc_version": None,
+        "loader": None,
+        "loader_version": None,
+    }
 
     # 1. Axolotl Launcher config
     ax = game_dir / "axolotl_config.json"
     if ax.is_file():
+        info["launcher"] = "axolotl"
         try:
             d = json.loads(ax.read_text(encoding="utf-8", errors="replace"))
             info["name"] = d.get("name") or info["name"]
+            info["axolotl_instance_id"] = d.get("instance_id")
             cs = d.get("content_set") or {}
             info["mc_version"] = cs.get("game_version")
             info["loader"] = cs.get("loader")
             info["loader_version"] = cs.get("loader_version")
         except Exception:
             pass
+    elif (game_dir / ".axolotl").is_dir() or "axolotl launcher" in str(game_dir.resolve()).lower():
+        info["launcher"] = "axolotl"
 
     # 2. Prism / MultiMC mmc-pack.json
     mmc = game_dir.parent / "mmc-pack.json"
     if not mmc.is_file():
         mmc = game_dir / "mmc-pack.json"
     if mmc.is_file() and not info["mc_version"]:
+        if info["launcher"] == "unknown":
+            info["launcher"] = "prism_multimc"
         try:
             d = json.loads(mmc.read_text(encoding="utf-8", errors="replace"))
             for c in d.get("components", []):
@@ -53,6 +66,8 @@ def detect_from_configs(game_dir: Path) -> dict:
     # 3. Modrinth App profile.json
     prof = game_dir / "profile.json"
     if prof.is_file() and not info["mc_version"]:
+        if info["launcher"] == "unknown":
+            info["launcher"] = "modrinth"
         try:
             d = json.loads(prof.read_text(encoding="utf-8", errors="replace"))
             info["name"] = d.get("name") or info["name"]
@@ -204,6 +219,8 @@ def discover(search_roots: list[Path], max_depth: int = 4) -> list[dict]:
                 jar_count = sum(1 for f in (path / "mods").iterdir() if f.is_file() and f.name.endswith(".jar"))
                 instances.append({
                     "name": meta["name"],
+                    "launcher": meta["launcher"],
+                    "axolotl_instance_id": meta["axolotl_instance_id"],
                     "game_dir": str(path.resolve()),
                     "mods_dir": str((path / "mods").resolve()),
                     "logs_dir": str((path / "logs").resolve()),

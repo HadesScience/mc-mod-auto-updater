@@ -39,3 +39,18 @@
 - Synthesizes a brand-new minimal superflat `level.dat` inside the conversation's temporary/scratch directory (`--world-temp-dir`), mounts it briefly via a Win32 NTFS directory junction (`mklink /J` — no admin rights required) under `<game_dir>/saves/__mc_autotest_tmp_<pid>`, and launches with Minecraft 1.20+ `--quickPlaySingleplayer`.
 - Waits for `joined the game` / `logged in with entity id` plus `--world-settle` (default 15s) to catch world-gen, block-entity/entity tick, server-config, and in-world rendering crashes, then automatically unmounts the junction (`os.rmdir`) and deletes the temporary world in `finally:`.
 - **Win32 `ClipCursor` Guard**: Because `ClipCursor` is scoped to the Windows Window Station (`WinSta0`) rather than per-desktop, a background `CursorClipGuard` thread polls `GetClipCursor` every 50 ms during `--test-world` and immediately calls `ClipCursor(None)` if GLFW grabs the mouse, and `kill_and_cleanup()` unconditionally releases `ClipCursor(None)` on exit so the user's cursor is never trapped.
+
+## 6. Axolotl Launcher Native MCP Mode
+
+When `discover_instances.py` detects an Axolotl Launcher instance (`launcher == "axolotl"` via `axolotl_config.json`, `.axolotl/`, or an Axolotl Launcher profiles path) **and** the local `axolotl` skill + `axolotl` MCP server (`http://127.0.0.1:5219/mcp`) are available:
+
+- **Why use native MCP instead of direct `swap_mods.py`?**
+  - Directly replacing or deleting `.jar` files in an Axolotl-managed `mods/` directory leaves orphaned `missing: true` ghost entries in Axolotl Launcher's content database and desynchronizes native `.resource-*-0.old` rollback backups, which can cause subsequent in-launcher version switches to fail.
+- **Operation mapping**:
+  - **Discover & check running game**: `get_launcher_info` → `start_session` → `instance_list` → `process_list` → `content_list`
+  - **Check updates / versions**: `resource_check_updates`, `resource_list_releases` (still combine with `scan_updates.py` for static reverse-dependency & Jar-in-Jar conflict auditing)
+  - **Update / switch / install**: `resource_prepare_update` / `resource_prepare_switch` / `resource_prepare_install` → poll `operations_get` → `resource_execute_changes` / `resource_execute_plan` → poll `operations_get` + `install_job_get`
+  - **Rollback breaking update**: `resource_history_list` → `resource_history_rollback` (when `backup_available: true`) or `resource_prepare_switch` → `resource_execute_changes`
+  - **Disable / remove**: `content_set_enabled`, `content_remove`
+  - **Session cleanup**: Always call `end_session` after completing (or aborting) a batch.
+- **Hidden-desktop launch testing still applies**: After each Axolotl MCP batch completes (and while no launcher-managed game process is running), run `launch_hidden_test.py` and `parse_crash.py` as usual for silent verification.

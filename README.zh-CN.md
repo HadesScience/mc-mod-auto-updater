@@ -23,7 +23,7 @@
 
 ## 核心特性
 
-- **完全脱离启动器（Launcher-Agnostic）**：直接从磁盘识别 Minecraft 实例（`mods/`、`logs/`、`crash-reports/`、版本 JSON、依赖库、资源文件、Natives 与 Java 运行时），兼容 Axolotl、Prism/MultiMC、Modrinth App、PCL2 与标准 `.minecraft` 目录。若检测到多个实例，AI 会先列出清单让你确认目标。
+- **美西螈启动器（Axolotl Launcher）原生 MCP 优先 + 全启动器通用兜底**：自动识别 **Axolotl Launcher** 实例（`axolotl_config.json` / `.axolotl/`）。若检测到本机已配置配套的 [`axolotl` Skill 与 MCP](https://github.com/HadesScience/axolotl-launcher-skill) 且启动器在线，所有模组安装、更新、版本切换、禁用、移除与回滚均自动通过 Axolotl 原生 MCP 执行，确保启动器数据库与本地 `.old` 回滚备份 100% 同步（避免产生 `missing` 幽灵条目）；对于 Prism/MultiMC、Modrinth App、PCL2、标准 `.minecraft` 或未开启 MCP 的环境，则自动无缝回退为脱离启动器的纯磁盘模式。若检测到多个实例，AI 会先列出清单让你确认目标。
 - **真正的 Windows 隐藏桌面启动测试（`CreateDesktopW`）**：通过 Win32 `CreateDesktopW` 创建独立不可见桌面（`STARTUPINFO.lpDesktop` + `SW_HIDE`）启动 Minecraft。与普通最小化（会导致 OpenGL 帧缓冲变为 `0x0`）不同，独立隐藏桌面保留完整的硬件 OpenGL/WGL 加速——**Sodium、Iris、Veil、Distant Horizons** 等渲染/光影模组均可正常初始化，同时完全不打扰你的前台工作。
 - **全程静音验证（`ALSOFT_DRIVERS=null`）**：在不修改 `options.txt` 的前提下，将 OpenAL Soft 切换至 `No Output` 静音驱动。主菜单音乐与音效事件（`PlaySoundEvent`、`MusicManager`）仍会正常触发并暴露潜在崩溃，但扬声器全程无声。
 - **三层更新扫描机制**：
@@ -41,7 +41,7 @@
 ```mermaid
 flowchart TD
     A["1. 发现实例与运行环境<br/>(mods、logs、版本 JSON、依赖库、Java)"] --> B["2. 三层扫描与静态依赖审计<br/>Modrinth SHA-1 + CurseForge / 浏览器兜底<br/>依赖上限与 Jar-in-Jar 冲突分析"]
-    B --> C["3. 下载校验与分批替换<br/>(SHA-1 校验 + 自动备份原 Jar)"]
+    B --> C["3. 分批应用变更<br/>(检测到美西螈启动器时走原生 MCP 计划/执行<br/>否则走 SHA-1 校验 + 自动备份替换)"]
     C --> D["4. Windows 隐藏桌面静音启动<br/>(CreateDesktopW + ALSOFT_DRIVERS=null)"]
     D --> E{"成功到达主菜单<br/>并通过稳定期?"}
     E -- "崩溃 / 报错" --> F["自动解析崩溃日志与 latest.log<br/>补齐前置或二分隔离并回滚"]
@@ -61,7 +61,7 @@ flowchart TD
 | 类别 | 支持范围 |
 | :--- | :--- |
 | **模组加载器** | NeoForge、Forge、Fabric |
-| **实例目录格式** | Axolotl Launcher、Prism Launcher / MultiMC、Modrinth App、PCL2、标准 `.minecraft` |
+| **实例目录格式** | Axolotl Launcher（检测到时优先走原生 MCP）、Prism Launcher / MultiMC、Modrinth App、PCL2、标准 `.minecraft` |
 | **更新源** | Modrinth（API）、CurseForge（Core API / 联网搜索 / 内置浏览器）、GitHub Releases（兜底） |
 
 ---

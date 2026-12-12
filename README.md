@@ -23,7 +23,7 @@ An **AI Agent Skill** for Antigravity, Claude Code, Cursor, OpenAI Codex, Gemini
 
 ## Key Highlights
 
-- **Launcher-Agnostic**: Works directly on disk with Axolotl, Prism/MultiMC, Modrinth App, PCL2, or standard `.minecraft` instances. Never automates or hooks any launcher UI. If multiple instances are detected, the agent lists them and asks you to choose first.
+- **Axolotl Launcher Native MCP Integration + Launcher-Agnostic Fallback**: Automatically detects **Axolotl Launcher** instances (`axolotl_config.json` / `.axolotl/`). When the companion [`axolotl` skill & MCP setup](https://github.com/HadesScience/axolotl-launcher-skill) is available, all mod installs, updates, switches, removals, and rollbacks are routed through Axolotl Launcher's native MCP tools so launcher metadata and `.old` rollback backups stay 100% in sync (no `missing` ghost entries). For Prism/MultiMC, Modrinth App, PCL2, standard `.minecraft`, or offline launchers, it seamlessly falls back to direct on-disk operation without touching any launcher UI. If multiple instances are detected, the agent lists them and asks you to choose first.
 - **True Hidden-Desktop Launch Verification (`CreateDesktopW`)**: Launches Minecraft on an independent invisible Windows desktop (`STARTUPINFO.lpDesktop` + `SW_HIDE`). Unlike minimizing a window (which collapses the OpenGL framebuffer to `0x0`), full hardware OpenGL/WGL acceleration remains active—so **Sodium, Iris, Veil, and Distant Horizons** initialize shaders normally without ever appearing on your screen or stealing focus.
 - **Completely Muted (`ALSOFT_DRIVERS=null`)**: Forces OpenAL Soft onto its silent `No Output` driver without modifying `options.txt`. Title-screen sound/music events (`PlaySoundEvent`, `MusicManager`) still execute and surface crashes, while your speakers stay completely quiet.
 - **Three-Tier Update Scanning**:
@@ -41,7 +41,7 @@ An **AI Agent Skill** for Antigravity, Claude Code, Cursor, OpenAI Codex, Gemini
 ```mermaid
 flowchart TD
     A["1. Discover Instance<br/>(mods, logs, version JSON, libs, Java)"] --> B["2. Three-Tier Scan & Static Audit<br/>Modrinth SHA-1 + CurseForge / Browser Fallback<br/>Dependency Bounds & Jar-in-Jar Check"]
-    B --> C["3. Stage & Batch Apply<br/>(Verify SHA-1 + Backup Original Jars)"]
+    B --> C["3. Stage & Batch Apply<br/>(Axolotl MCP Native Plan/Execute<br/>or Direct-Disk SHA-1 Swap + Backup)"]
     C --> D["4. Hidden-Desktop Muted Launch<br/>(CreateDesktopW + ALSOFT_DRIVERS=null)"]
     D --> E{"Title Screen<br/>+ Settle Pass?"}
     E -- "Crash / Error" --> F["Parse Crash & Latest Log<br/>Add Missing Dep or Bisect & Rollback"]
@@ -61,7 +61,7 @@ flowchart TD
 | Category | Supported |
 | :--- | :--- |
 | **Mod Loaders** | NeoForge, Forge, Fabric |
-| **Instance Layouts** | Axolotl Launcher, Prism Launcher / MultiMC, Modrinth App, PCL2, standard `.minecraft` |
+| **Instance Layouts** | Axolotl Launcher (native MCP preferred when available), Prism Launcher / MultiMC, Modrinth App, PCL2, standard `.minecraft` |
 | **Update Sources** | Modrinth (API), CurseForge (Core API / Web Search / Built-in Browser), GitHub Releases (fallback) |
 
 ---
